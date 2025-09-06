@@ -3,17 +3,20 @@ Database manager for the ChromaDB database.
 """
 import time
 from pathlib import Path
-from typing import List, Optional, Dict, Any
+from typing import List, Optional
 import hashlib
 import logging
 import numpy as np
 import chromadb
-from chromadb import PersistentClient
+from chromadb import PersistentClient, Collection
 from chromadb.config import Settings
 
 from .config import config
 
 logger = logging.getLogger(__name__)
+
+# Constants
+NOTES_COLLECTION_NAME = "notes"
 
 
 class FakeEmbeddingGenerator:
@@ -60,7 +63,7 @@ class DatabaseManager:
         _collection: Optional ChromaDB collection for notes.
     """
 
-    def __init__(self, db_path: Optional[Path] = None):
+    def __init__(self, db_path: Optional[Path] = None) -> None:
         """Initialize the database manager.
 
         Args:
@@ -68,14 +71,15 @@ class DatabaseManager:
         """
         self.db_path = db_path or config.database.db_path
         self._client: Optional[PersistentClient] = None
-        self._collection = None
+        self._collection: Optional[Collection] = None
 
     def _init_database(self) -> None:
         """Initialize the database collections."""
         # Create or get the notes collection
         self._collection = self._client.get_or_create_collection(
-            name="notes",
-            metadata={"hnsw:space": "cosine"}  # Use cosine similarity for embeddings
+            name=NOTES_COLLECTION_NAME,
+            # Use cosine similarity for embeddings
+            metadata={"hnsw:space": "cosine"}
         )
 
     def _ensure_client(self) -> PersistentClient:
@@ -83,7 +87,7 @@ class DatabaseManager:
         if self._client is None:
             # Ensure the database directory exists
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
-            
+
             # Create ChromaDB client with persistent storage
             self._client = chromadb.PersistentClient(
                 path=str(self.db_path),
@@ -102,7 +106,8 @@ class DatabaseManager:
 
             # Test the setup with heartbeat
             heartbeat = client.heartbeat()
-            logger.info("ChromaDB setup successful. Heartbeat: %s nanoseconds", heartbeat)
+            logger.info(
+                "ChromaDB setup successful. Heartbeat: %s nanoseconds", heartbeat)
 
             # Initialize the database collections
             self._init_database()
@@ -110,11 +115,11 @@ class DatabaseManager:
             # Test with fake embedding if using fake embeddings
             if config.embedding.use_fake_embeddings:
                 test_embedding = FakeEmbeddingGenerator.generate_fake_embedding(
-                    "This is a test sentence", 
+                    "This is a test sentence",
                     config.database.vector_dimension
                 )
                 logger.info("Fake embedding generation test successful - generated embedding of length %d",
-                           len(test_embedding))
+                            len(test_embedding))
 
             logger.info("ChromaDB database initialization completed")
 
@@ -122,18 +127,21 @@ class DatabaseManager:
             logger.error("Failed to setup ChromaDB database: %s", e)
             raise
 
-    def get_connection(self):
+    def get_connection(self) -> PersistentClient:
         """Get the ChromaDB client (for compatibility with existing interface)."""
         return self._ensure_client()
 
-    def get_collection(self):
+    def get_collection(self) -> Collection:
         """Get the notes collection."""
         if self._collection is None:
             client = self._ensure_client()
-            self._collection = client.get_collection("notes")
+            self._collection = client.get_or_create_collection(
+                name=NOTES_COLLECTION_NAME,
+                metadata={"hnsw:space": "cosine"}
+            )
         return self._collection
 
-    def close(self):
+    def close(self) -> None:
         """Close the database connection."""
         if self._client:
             # ChromaDB doesn't require explicit closing, but we can reset our references
@@ -144,19 +152,23 @@ class DatabaseManager:
         """Test vector search functionality."""
         try:
             collection = self.get_collection()
-            
+
             # Test data - create some fake embeddings
             test_items = [
-                ("test_doc_1", [0.1] * config.database.vector_dimension, {"test": "item1"}),
-                ("test_doc_2", [0.2] * config.database.vector_dimension, {"test": "item2"}),
-                ("test_doc_3", [0.3] * config.database.vector_dimension, {"test": "item3"}),
+                ("test_doc_1", [
+                 0.1] * config.database.vector_dimension, {"test": "item1"}),
+                ("test_doc_2", [
+                 0.2] * config.database.vector_dimension, {"test": "item2"}),
+                ("test_doc_3", [
+                 0.3] * config.database.vector_dimension, {"test": "item3"}),
             ]
 
             # Insert test data
             ids = [item[0] for item in test_items]
             embeddings = [item[1] for item in test_items]
             metadatas = [item[2] for item in test_items]
-            documents = [f"Test document {i+1}" for i in range(len(test_items))]
+            documents = [
+                f"Test document {i+1}" for i in range(len(test_items))]
 
             collection.add(
                 ids=ids,
