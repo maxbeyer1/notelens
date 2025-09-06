@@ -9,9 +9,9 @@ import sys
 @dataclass
 class DatabaseConfig:
     """Configuration for the database."""
-    # Using the standard macOS Application Support directory
+    # Using the standard macOS Application Support directory for ChromaDB
     db_path: Path = Path.home() / "Library" / "Application Support" / \
-        "NoteLens" / "notelens.db"
+        "NoteLens" / "chromadb"
     vector_dimension: int = 1536  # OpenAI's default embedding dimension
 
 

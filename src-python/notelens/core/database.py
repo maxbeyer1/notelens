@@ -1,35 +1,19 @@
 """
-Database manager for the SQLite database.
+Database manager for the ChromaDB database.
 """
 import time
-import struct
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 import hashlib
 import logging
-import sqlite3
-import sqlite_vec
 import numpy as np
+import chromadb
+from chromadb import PersistentClient
+from chromadb.config import Settings
 
 from .config import config
 
 logger = logging.getLogger(__name__)
-
-
-class VectorUtils:
-    """Utility class for serializing and deserializing vectors."""
-    @staticmethod
-    def serialize_vector(vector: List[float]) -> bytes:
-        """
-        Serializes a list of floats into a compact bytes format.
-
-        Args:
-            vector: List of floats to serialize.
-
-        Returns:
-            Serialized bytes.
-        """
-        return struct.pack(f"{len(vector)}f", *vector)
 
 
 class FakeEmbeddingGenerator:
@@ -65,176 +49,135 @@ class FakeEmbeddingGenerator:
 
 
 class DatabaseManager:
-    """Manager class for the SQLite database.
+    """Manager class for the ChromaDB database.
 
-    Initializes the database schema and provides methods for interacting with the database.
-    Sets up SQLite extensions and ensures the database is properly configured.
+    Initializes the ChromaDB client and provides methods for interacting with the database.
+    Sets up collections and ensures the database is properly configured.
 
     Attributes:
-        db_path: Path to the SQLite database file.
-        _connection: Optional connection to the SQLite database.
+        db_path: Path to the ChromaDB persistent storage.
+        _client: Optional ChromaDB client instance.
+        _collection: Optional ChromaDB collection for notes.
     """
 
     def __init__(self, db_path: Optional[Path] = None):
         """Initialize the database manager.
 
         Args:
-            db_path: Optional path to the database file. If None, uses the default from config.
+            db_path: Optional path to the database directory. If None, uses the default from config.
         """
         self.db_path = db_path or config.database.db_path
-        self._connection: Optional[sqlite3.Connection] = None
+        self._client: Optional[PersistentClient] = None
+        self._collection = None
 
     def _init_database(self) -> None:
-        """Initialize the database schema."""
-        with self.get_connection() as conn:
-            # Create the vector table for embeddings
-            conn.execute(f"""
-                CREATE VIRTUAL TABLE IF NOT EXISTS note_embeddings
-                USING vec0(
-                    embedding float[{config.database.vector_dimension}]
+        """Initialize the database collections."""
+        # Create or get the notes collection
+        self._collection = self._client.get_or_create_collection(
+            name="notes",
+            metadata={"hnsw:space": "cosine"}  # Use cosine similarity for embeddings
+        )
+
+    def _ensure_client(self) -> PersistentClient:
+        """Ensure we have a working ChromaDB client."""
+        if self._client is None:
+            # Ensure the database directory exists
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+            
+            # Create ChromaDB client with persistent storage
+            self._client = chromadb.PersistentClient(
+                path=str(self.db_path),
+                settings=Settings(
+                    anonymized_telemetry=False,
+                    allow_reset=True
                 )
-            """)
+            )
 
-            # Create the notes table
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS notes (
-                    id INTEGER PRIMARY KEY,
-                    uuid TEXT NOT NULL,
-                    title TEXT NOT NULL,
-                    account_key INTEGER NOT NULL,
-                    account TEXT NOT NULL,
-                    folder_key INTEGER NOT NULL,
-                    folder TEXT NOT NULL,
-                    note_id INTEGER NOT NULL,
-                    primary_key INTEGER NOT NULL,
-                    creation_time TIMESTAMP NOT NULL,
-                    modify_time TIMESTAMP NOT NULL,
-                    cloudkit_creator_id TEXT,
-                    cloudkit_modifier_id TEXT,
-                    cloudkit_last_modified_device TEXT,
-                    is_pinned BOOLEAN NOT NULL,
-                    is_password_protected BOOLEAN NOT NULL,
-                    plaintext TEXT NOT NULL,
-                    html TEXT NOT NULL,
-                    embedded_objects TEXT,
-                    hashtags TEXT,
-                    mentions TEXT
-                )
-            """)
-
-    def _ensure_connection(self) -> sqlite3.Connection:
-        """Ensure we have a working connection with extensions loaded."""
-        if self._connection is None:
-            conn = sqlite3.connect(str(self.db_path))
-            conn.row_factory = sqlite3.Row
-            conn.enable_load_extension(True)
-
-            # Load extensions
-            package_root = Path(__file__).parent.parent
-            lib_dir = package_root / "lib"
-            extension_path = lib_dir / "rembed0.dylib"
-
-            # Verify the path exists
-            extension_path = lib_dir / "rembed0.dylib"
-            if not extension_path.exists():
-                raise FileNotFoundError(
-                    f"sqlite-rembed extension not found at {extension_path}. "
-                    "Please ensure the extension file is in the correct location."
-                )
-
-            conn.load_extension(str(extension_path))
-            sqlite_vec.load(conn)
-
-            # Register client in temp table
-            conn.execute("""
-                INSERT INTO temp.rembed_clients(name, options)
-                VALUES (?, ?)
-            """, [config.embedding.model_name, config.embedding.client_name])
-
-            # conn.enable_load_extension(False)
-            self._connection = conn
-
-        return self._connection
+        return self._client
 
     def setup(self) -> None:
         """Initial database setup."""
         try:
-            conn = self._ensure_connection()
+            client = self._ensure_client()
 
-            # Test the setup
-            sqlite_version, vec_version = conn.execute(
-                "SELECT sqlite_version(), vec_version()"
-            ).fetchone()
-            logger.info("Database setup successful. SQLite version: %s, "
-                        "sqlite-vec version: %s", sqlite_version, vec_version)
+            # Test the setup with heartbeat
+            heartbeat = client.heartbeat()
+            logger.info("ChromaDB setup successful. Heartbeat: %s nanoseconds", heartbeat)
 
-            # Verify rembed extension is loaded properly
-            rembed_version = conn.execute("SELECT rembed_version()").fetchone()
-            logger.info("sqlite-rembed version: %s", rembed_version[0])
-
-            # Test the embedding generation with a separate query
-            test_result = conn.execute("""
-                SELECT rembed('text-embedding-3-small', 'This is a test sentence')
-            """).fetchone()
-
-            if test_result and test_result[0]:
-                logger.info("Rembed extension test successful - generated embedding of length %d",
-                            len(struct.unpack(f"{config.database.vector_dimension}f", test_result[0])))
-            else:
-                logger.error(
-                    "Rembed extension test failed - result: %s", test_result)
-
-            # Initialize the database schema
+            # Initialize the database collections
             self._init_database()
 
-            # conn.enable_load_extension(False)
-            # conn.close()
+            # Test with fake embedding if using fake embeddings
+            if config.embedding.use_fake_embeddings:
+                test_embedding = FakeEmbeddingGenerator.generate_fake_embedding(
+                    "This is a test sentence", 
+                    config.database.vector_dimension
+                )
+                logger.info("Fake embedding generation test successful - generated embedding of length %d",
+                           len(test_embedding))
+
+            logger.info("ChromaDB database initialization completed")
+
         except Exception as e:
-            logger.error("Failed to setup database: %s", e)
+            logger.error("Failed to setup ChromaDB database: %s", e)
             raise
 
     def get_connection(self):
-        """Get the database connection."""
-        return self._ensure_connection()
+        """Get the ChromaDB client (for compatibility with existing interface)."""
+        return self._ensure_client()
+
+    def get_collection(self):
+        """Get the notes collection."""
+        if self._collection is None:
+            client = self._ensure_client()
+            self._collection = client.get_collection("notes")
+        return self._collection
 
     def close(self):
         """Close the database connection."""
-        if self._connection:
-            self._connection.close()
-            self._connection = None
+        if self._client:
+            # ChromaDB doesn't require explicit closing, but we can reset our references
+            self._client = None
+            self._collection = None
 
     def test_vector_search(self) -> bool:
         """Test vector search functionality."""
         try:
-            with self.get_connection() as conn:
-                # Test data
-                test_items = [
-                    (1, [0.1] * config.database.vector_dimension),
-                    (2, [0.2] * config.database.vector_dimension),
-                    (3, [0.3] * config.database.vector_dimension),
-                ]
+            collection = self.get_collection()
+            
+            # Test data - create some fake embeddings
+            test_items = [
+                ("test_doc_1", [0.1] * config.database.vector_dimension, {"test": "item1"}),
+                ("test_doc_2", [0.2] * config.database.vector_dimension, {"test": "item2"}),
+                ("test_doc_3", [0.3] * config.database.vector_dimension, {"test": "item3"}),
+            ]
 
-                # Insert test data
-                for item_id, vector in test_items:
-                    conn.execute(
-                        "INSERT INTO note_embeddings(rowid, embedding) VALUES (?, ?)",
-                        [item_id, VectorUtils.serialize_vector(vector)]
-                    )
+            # Insert test data
+            ids = [item[0] for item in test_items]
+            embeddings = [item[1] for item in test_items]
+            metadatas = [item[2] for item in test_items]
+            documents = [f"Test document {i+1}" for i in range(len(test_items))]
 
-                # Test query
-                query_vector = [0.2] * config.database.vector_dimension
-                rows = conn.execute("""
-                    SELECT rowid, distance
-                    FROM note_embeddings
-                    WHERE embedding MATCH ?
-                    ORDER BY distance
-                    LIMIT 1
-                """, [VectorUtils.serialize_vector(query_vector)]).fetchall()
+            collection.add(
+                ids=ids,
+                embeddings=embeddings,
+                metadatas=metadatas,
+                documents=documents
+            )
 
-                # Clean up test data
-                conn.execute("DELETE FROM note_embeddings")
+            # Test query - should find test_doc_2 as closest to [0.2, 0.2, ...]
+            query_vector = [0.2] * config.database.vector_dimension
+            results = collection.query(
+                query_embeddings=[query_vector],
+                n_results=1
+            )
 
-                return len(rows) > 0
+            # Clean up test data
+            collection.delete(ids=ids)
+
+            # Check if we got results
+            return len(results['ids'][0]) > 0
+
         except Exception as e:
             logger.error("Vector search test failed: %s", e)
             return False
