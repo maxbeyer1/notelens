@@ -4,8 +4,10 @@ Service layer for managing notes and vector search operations.
 from typing import List, Optional, Dict
 import logging
 
+from chromadb.errors import DuplicateIDError
+
 from ..core.models import Note
-from ..core.database import DatabaseManager, VectorUtils, FakeEmbeddingGenerator
+from ..core.database import DatabaseManager, FakeEmbeddingGenerator
 from ..core.config import config
 
 logger = logging.getLogger(__name__)
@@ -38,31 +40,127 @@ class NoteService:
             logger.error("Database not available: %s", e)
             return False
 
-    def _generate_embedding(self, text: str, conn) -> bytes:
+    def _note_to_chroma_format(self, note: Note) -> tuple[str, str, Dict]:
         """
-        Generate embedding for text using either real or fake embeddings.
+        Convert a Note object to ChromaDB format.
 
         Args:
-            text: Text to generate embedding for
-            conn: Database connection for rembed calls
+            note: Note object to convert
 
         Returns:
-            Serialized embedding vector
+            Tuple of (document_id, document_content, metadata)
         """
-        if config.embedding.use_fake_embeddings:
-            # Generate fake embedding
-            vector = FakeEmbeddingGenerator.generate_fake_embedding(
-                text,
-                dimension=config.embedding.fake_embedding_dim,
-                delay=config.embedding.fake_embedding_delay
-            )
-            return VectorUtils.serialize_vector(vector)
-        else:
-            # Use real embedding via rembed
-            return conn.execute(
-                "SELECT rembed(?, ?)",
-                [config.embedding.model_name, text]
-            ).fetchone()[0]
+        # Use UUID as document ID
+        doc_id = note.uuid
+        
+        # Use plaintext as document content
+        doc_content = note.plaintext
+        
+        # Convert all other fields to metadata
+        metadata = {
+            "account_key": note.account_key,
+            "account": note.account,
+            "folder_key": note.folder_key,
+            "folder": note.folder,
+            "note_id": note.note_id,
+            "primary_key": note.primary_key,
+            "creation_time": note.creation_time.isoformat(),
+            "modify_time": note.modify_time.isoformat(),
+            "cloudkit_creator_id": note.cloudkit_creator_id,
+            "cloudkit_modifier_id": note.cloudkit_modifier_id,
+            "cloudkit_last_modified_device": note.cloudkit_last_modified_device,
+            "is_pinned": note.is_pinned,
+            "is_password_protected": note.is_password_protected,
+            "title": note.title,
+            "html": note.html,
+            # Serialize complex fields as JSON strings for metadata
+            "embedded_objects": str(note.embedded_objects) if note.embedded_objects else "[]",
+            "hashtags": ",".join(note.hashtags) if note.hashtags else "",
+            "mentions": ",".join(note.mentions) if note.mentions else "",
+        }
+        
+        return doc_id, doc_content, metadata
+
+    def _chroma_result_to_note(self, doc_id: str, document: str, metadata: Dict) -> Note:
+        """
+        Convert ChromaDB result to Note object.
+
+        Args:
+            doc_id: Document ID (UUID)
+            document: Document content (plaintext)
+            metadata: Document metadata
+
+        Returns:
+            Note object
+        """
+        # Reconstruct Note data from ChromaDB result
+        note_data = {
+            "uuid": doc_id,
+            "plaintext": document,
+            "account_key": metadata.get("account_key"),
+            "account": metadata.get("account"),
+            "folder_key": metadata.get("folder_key"),
+            "folder": metadata.get("folder"),
+            "note_id": metadata.get("note_id"),
+            "primary_key": metadata.get("primary_key"),
+            "creation_time": metadata.get("creation_time"),
+            "modify_time": metadata.get("modify_time"),
+            "cloudkit_creator_id": metadata.get("cloudkit_creator_id"),
+            "cloudkit_modifier_id": metadata.get("cloudkit_modifier_id"),
+            "cloudkit_last_modified_device": metadata.get("cloudkit_last_modified_device"),
+            "is_pinned": metadata.get("is_pinned", False),
+            "is_password_protected": metadata.get("is_password_protected", False),
+            "title": metadata.get("title", ""),
+            "html": metadata.get("html", ""),
+            # Parse complex fields from metadata
+            "embedded_objects": eval(metadata.get("embedded_objects", "[]")),
+            "hashtags": [tag.strip() for tag in metadata.get("hashtags", "").split(",") if tag.strip()],
+            "mentions": [mention.strip() for mention in metadata.get("mentions", "").split(",") if mention.strip()],
+        }
+        
+        return Note(**note_data)
+
+    def _chroma_results_to_search_format(self, chroma_result) -> List[Dict]:
+        """
+        Convert ChromaDB query results to search format.
+
+        Args:
+            chroma_result: ChromaDB query result
+
+        Returns:
+            List of search results with similarity scores
+        """
+        results = []
+        
+        # ChromaDB returns results in lists
+        ids = chroma_result.get('ids', [[]])[0] if chroma_result.get('ids') else []
+        documents = chroma_result.get('documents', [[]])[0] if chroma_result.get('documents') else []
+        metadatas = chroma_result.get('metadatas', [[]])[0] if chroma_result.get('metadatas') else []
+        distances = chroma_result.get('distances', [[]])[0] if chroma_result.get('distances') else []
+        
+        for i in range(len(ids)):
+            doc_id = ids[i] if i < len(ids) else None
+            document = documents[i] if i < len(documents) else ""
+            metadata = metadatas[i] if i < len(metadatas) else {}
+            distance = distances[i] if i < len(distances) else 0.0
+            
+            if doc_id:
+                result = {
+                    'id': metadata.get('primary_key'),
+                    'uuid': doc_id,
+                    'title': metadata.get('title', ''),
+                    'plaintext': document,
+                    'html': metadata.get('html', ''),
+                    'creation_time': metadata.get('creation_time'),
+                    'modify_time': metadata.get('modify_time'),
+                    'is_pinned': metadata.get('is_pinned', False),
+                    # Convert distance to similarity score (lower distance = higher similarity)
+                    'similarity_score': max(0.0, 1.0 - distance)
+                }
+                results.append(result)
+        
+        return results
+
 
     def create_note(self, note: Note) -> Note:
         """
@@ -72,50 +170,30 @@ class NoteService:
             note: Note object to create
 
         Returns:
-            Created note with updated database ID
+            Created note
         """
-        with self.db_manager.get_connection() as conn:
-            try:
-                # Insert note data
-                cursor = conn.execute(
-                    """
-                    INSERT INTO notes (
-                        uuid, title, account_key, account, folder_key, folder,
-                        note_id, primary_key, creation_time, modify_time,
-                        cloudkit_creator_id, cloudkit_modifier_id,
-                        cloudkit_last_modified_device, is_pinned,
-                        is_password_protected, plaintext, html,
-                        embedded_objects, hashtags, mentions
-                    ) VALUES (
-                        :uuid, :title, :account_key, :account, :folder_key, 
-                        :folder, :note_id, :primary_key, :creation_time,
-                        :modify_time, :cloudkit_creator_id, :cloudkit_modifier_id,
-                        :cloudkit_last_modified_device, :is_pinned,
-                        :is_password_protected, :plaintext, :html,
-                        :embedded_objects, :hashtags, :mentions
-                    )
-                    """,
-                    note.to_db_dict()
-                )
+        try:
+            collection = self.db_manager.get_collection()
+            
+            # Convert note to ChromaDB format
+            doc_id, doc_content, metadata = self._note_to_chroma_format(note)
+            
+            # Add to ChromaDB collection (embeddings generated automatically)
+            collection.add(
+                ids=[doc_id],
+                documents=[doc_content], 
+                metadatas=[metadata]
+            )
+            
+            logger.info("Created note: %s", note.title)
+            return note
 
-                note_id = cursor.lastrowid
-
-                # Generate embedding
-                embedding = self._generate_embedding(note.plaintext, conn)
-
-                # Store embedding
-                conn.execute(
-                    "INSERT INTO note_embeddings (rowid, embedding) VALUES (?, ?)",
-                    [note_id, embedding]
-                )
-
-                # conn.commit()
-                return self.get_note(note_id)
-
-            except Exception as e:
-                # conn.rollback()
-                logger.error("Failed to create note: %s", e)
-                raise
+        except DuplicateIDError:
+            logger.error("Note with UUID %s already exists", note.uuid)
+            raise ValueError(f"Note with UUID {note.uuid} already exists")
+        except Exception as e:
+            logger.error("Failed to create note: %s", e)
+            raise
 
     def update_note(self, note: Note) -> None:
         """
@@ -123,94 +201,40 @@ class NoteService:
 
         Args:
             note: Updated note data
-
-        Returns:
-            Updated note if successful, None if note not found
         """
         try:
-            with self.db_manager.get_connection() as conn:
-                # Update note data
-                cursor = conn.execute(
-                    """
-                        UPDATE notes SET
-                            title = :title,
-                            account_key = :account_key,
-                            account = :account,
-                            folder_key = :folder_key,
-                            folder = :folder,
-                            note_id = :note_id,
-                            primary_key = :primary_key,
-                            creation_time = :creation_time,
-                            modify_time = :modify_time,
-                            cloudkit_creator_id = :cloudkit_creator_id,
-                            cloudkit_modifier_id = :cloudkit_modifier_id,
-                            cloudkit_last_modified_device = :cloudkit_last_modified_device,
-                            is_pinned = :is_pinned,
-                            is_password_protected = :is_password_protected,
-                            plaintext = :plaintext,
-                            html = :html,
-                            embedded_objects = :embedded_objects,
-                            hashtags = :hashtags,
-                            mentions = :mentions
-                        WHERE uuid = :uuid
-                        """,
-                    note.to_db_dict()
-                )
-
-                if cursor.rowcount == 0:
-                    raise ValueError(f"Note with UUID {note.uuid} not found")
-
-                note_id = conn.execute(
-                    "SELECT id FROM notes WHERE uuid = ?",
-                    [note.uuid]
-                ).fetchone()[0]
-
-                # Generate new embedding
-                embedding = self._generate_embedding(note.plaintext, conn)
-
-                # Update embedding
-                conn.execute(
-                    "UPDATE note_embeddings SET embedding = ? WHERE rowid = ?",
-                    [embedding, note_id]
-                )
-
-                # conn.commit()
-                # return self.get_note(note_id)
-                logger.info("Updated note: %s", note.title)
+            collection = self.db_manager.get_collection()
+            
+            # Convert note to ChromaDB format
+            doc_id, doc_content, metadata = self._note_to_chroma_format(note)
+            
+            # Update in ChromaDB collection (embeddings updated automatically)
+            collection.update(
+                ids=[doc_id],
+                documents=[doc_content],
+                metadatas=[metadata]
+            )
+            
+            logger.info("Updated note: %s", note.title)
+            
         except Exception as e:
-            # conn.rollback()
             logger.error("Failed to update note: %s", e)
             raise
 
-    def delete_note(self, uuid: int) -> bool:
+    def delete_note(self, uuid: str) -> None:
         """
         Delete a note and its embedding.
 
         Args:
             uuid: UUID of the note to delete
-
-        Returns:
-            True if note was deleted, False if note not found
         """
         try:
-            with self.db_manager.get_connection() as conn:
-                # Get note ID first
-                result = conn.execute(
-                    "SELECT id FROM notes WHERE uuid = ?",
-                    [uuid]
-                ).fetchone()
-
-                if not result:
-                    raise ValueError(f"Note with UUID {uuid} not found")
-
-                note_id = result[0]
-
-                # Delete note and its embedding
-                conn.execute("DELETE FROM notes WHERE id = ?", [note_id])
-                conn.execute(
-                    "DELETE FROM note_embeddings WHERE rowid = ?", [note_id])
-
-                logger.info("Deleted note with UUID: %s", uuid)
+            collection = self.db_manager.get_collection()
+            
+            # Delete from ChromaDB collection (removes document and embedding)
+            collection.delete(ids=[uuid])
+            
+            logger.info("Deleted note with UUID: %s", uuid)
 
         except Exception as e:
             logger.error("Failed to delete note: %s", e)
@@ -227,15 +251,25 @@ class NoteService:
             Note object if found, None otherwise
         """
         try:
-            with self.db_manager.get_connection() as conn:
-                row = conn.execute(
-                    "SELECT * FROM notes WHERE uuid = ?",
-                    [uuid]
-                ).fetchone()
-
-                if row:
-                    return Note.from_db_dict(dict(row))
+            collection = self.db_manager.get_collection()
+            
+            # Get document from ChromaDB
+            result = collection.get(
+                ids=[uuid],
+                include=["documents", "metadatas"]
+            )
+            
+            # Check if document was found
+            if not result['ids'] or len(result['ids'][0]) == 0:
                 return None
+            
+            # Transform ChromaDB result back to Note object
+            doc_id = result['ids'][0][0]
+            document = result['documents'][0][0] if result['documents'][0] else ""
+            metadata = result['metadatas'][0][0] if result['metadatas'][0] else {}
+            
+            return self._chroma_result_to_note(doc_id, document, metadata)
+            
         except Exception as e:
             logger.error("Failed to retrieve note: %s", str(e))
             raise
@@ -250,14 +284,27 @@ class NoteService:
             List of Note objects
         """
         try:
-            with self.db_manager.get_connection() as conn:
-                placeholders = ','.join('?' * len(uuids))
-                rows = conn.execute(
-                    f"SELECT * FROM notes WHERE uuid IN ({placeholders})",
-                    uuids
-                ).fetchall()
-
-                return [Note.from_db_dict(dict(row)) for row in rows]
+            collection = self.db_manager.get_collection()
+            
+            # Get documents from ChromaDB
+            result = collection.get(
+                ids=uuids,
+                include=["documents", "metadatas"]
+            )
+            
+            notes = []
+            if result['ids'] and len(result['ids'][0]) > 0:
+                # Transform ChromaDB results back to Note objects
+                for i in range(len(result['ids'][0])):
+                    doc_id = result['ids'][0][i]
+                    document = result['documents'][0][i] if result['documents'][0] else ""
+                    metadata = result['metadatas'][0][i] if result['metadatas'][0] else {}
+                    
+                    note = self._chroma_result_to_note(doc_id, document, metadata)
+                    notes.append(note)
+            
+            return notes
+            
         except Exception as e:
             logger.error("Error retrieving notes: %s", str(e))
             raise
@@ -273,91 +320,69 @@ class NoteService:
         Returns:
             List of notes with their similarity scores
         """
-        with self.db_manager.get_connection() as conn:
-            # Generate embedding for the query
-            query_embedding = conn.execute(
-                f"SELECT rembed('{config.embedding.model_name}', ?)",
-                [query]
-            ).fetchone()[0]
+        try:
+            collection = self.db_manager.get_collection()
+            
+            # Perform semantic search using ChromaDB (handles embedding generation automatically)
+            chroma_results = collection.query(
+                query_texts=[query],
+                n_results=limit,
+                include=["documents", "metadatas", "distances"]
+            )
+            
+            # Transform ChromaDB results to expected search format
+            return self._chroma_results_to_search_format(chroma_results)
+            
+        except Exception as e:
+            logger.error("Failed to search notes: %s", e)
+            raise
 
-            # Perform vector search
-            results = conn.execute("""
-                WITH matches AS (
-                    SELECT rowid, distance
-                    FROM note_embeddings
-                    WHERE embedding MATCH ?
-                    ORDER BY distance
-                    LIMIT ?
-                )
-                SELECT n.*, m.distance
-                FROM matches m
-                JOIN notes n ON n.id = m.rowid
-                ORDER BY m.distance
-            """, [query_embedding, limit]).fetchall()
-
-            return [
-                {
-                    'id': row['id'],
-                    'uuid': row['uuid'],
-                    'title': row['title'],
-                    'plaintext': row['plaintext'],
-                    'html': row['html'],
-                    'creation_time': row['creation_time'],
-                    'modify_time': row['modify_time'],
-                    'is_pinned': bool(row['is_pinned']),
-                    # Convert distance to similarity
-                    'similarity_score': 1 - row['distance']
-                }
-                for row in results
-            ]
-
-    def find_similar_notes(self, note_id: int, limit: int = 5) -> List[Dict]:
+    def find_similar_notes(self, note_uuid: str, limit: int = 5) -> List[Dict]:
         """
         Find notes similar to a given note.
 
         Args:
-            note_id: ID of the reference note
+            note_uuid: UUID of the reference note
             limit: Maximum number of similar notes to return
 
         Returns:
             List of similar notes with their similarity scores
         """
-        with self.db_manager.get_connection() as conn:
-            # Get the embedding for the reference note
-            ref_embedding = conn.execute("""
-                SELECT embedding FROM note_embeddings WHERE rowid = ?
-            """, [note_id]).fetchone()
-
-            if not ref_embedding:
+        try:
+            collection = self.db_manager.get_collection()
+            
+            # First get the reference note's document content
+            ref_result = collection.get(
+                ids=[note_uuid],
+                include=["documents"]
+            )
+            
+            if not ref_result['ids'] or len(ref_result['ids'][0]) == 0:
                 return []
-
-            # Find similar notes
-            results = conn.execute("""
-                WITH matches AS (
-                    SELECT rowid, distance
-                    FROM note_embeddings
-                    WHERE embedding MATCH ?
-                    AND rowid != ?
-                    ORDER BY distance
-                    LIMIT ?
-                )
-                SELECT n.*, m.distance
-                FROM matches m
-                JOIN notes n ON n.id = m.rowid
-                ORDER BY m.distance
-            """, [ref_embedding[0], note_id, limit]).fetchall()
-
-            return [
-                {
-                    'id': row['id'],
-                    'uuid': row['uuid'],
-                    'title': row['title'],
-                    'plaintext': row['plaintext'],
-                    'html': row['html'],
-                    'creation_time': row['creation_time'],
-                    'modify_time': row['modify_time'],
-                    'is_pinned': bool(row['is_pinned']),
-                    'similarity_score': 1 - row['distance']
-                }
-                for row in results
-            ]
+            
+            ref_document = ref_result['documents'][0][0] if ref_result['documents'][0] else ""
+            if not ref_document:
+                return []
+            
+            # Find similar notes using the reference document's text
+            # Request limit+1 to account for potentially including the reference note
+            chroma_results = collection.query(
+                query_texts=[ref_document],
+                n_results=limit + 1,
+                include=["documents", "metadatas", "distances"]
+            )
+            
+            # Transform results and filter out the reference note
+            all_results = self._chroma_results_to_search_format(chroma_results)
+            
+            # Filter out the reference note and limit results
+            similar_notes = [
+                result for result in all_results 
+                if result['uuid'] != note_uuid
+            ][:limit]
+            
+            return similar_notes
+            
+        except Exception as e:
+            logger.error("Failed to find similar notes: %s", e)
+            raise
