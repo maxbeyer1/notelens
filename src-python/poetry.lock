@@ -33,6 +33,24 @@ typing_extensions = {version = ">=4.5", markers = "python_version < \"3.13\""}
 trio = ["trio (>=0.26.1)"]
 
 [[package]]
+name = "apple-notes-parser"
+version = "0.2.0"
+description = "A Python library for reading and parsing Apple Notes SQLite databases with comprehensive CLI tools"
+optional = false
+python-versions = ">=3.11"
+groups = ["main"]
+files = [
+    {file = "apple_notes_parser-0.2.0-py3-none-any.whl", hash = "sha256:0817af295f49d3561e50bd4a92c7fa8fa53663e4c40c352dd179133b1e27b937"},
+    {file = "apple_notes_parser-0.2.0.tar.gz", hash = "sha256:a6031d81ec3347c90bf7e53cad30bb09dd0daf5fec9e89cc699c303ad5ed4e9a"},
+]
+
+[package.dependencies]
+protobuf = ">=6.31.1"
+
+[package.extras]
+dev = ["clirunner (>=0.2.0)", "grpcio-tools (>=1.74.0)", "mypy (>=1.13.0)", "pytest (>=8.0.0)", "pytest-cov (>=4.0.0)", "ruff (>=0.8.0)"]
+
+[[package]]
 name = "attrs"
 version = "25.3.0"
 description = "Classes Without Boilerplate"
@@ -2759,4 +2777,4 @@ type = ["pytest-mypy"]
 [metadata]
 lock-version = "2.1"
 python-versions = "^3.12"
-content-hash = "1978b0f5eda57618ba7ab3898c7f6411a4bf7bb0c67ff920db2b420dbab96af7"
+content-hash = "2800c209f9865f655fe117e2f5b0800db228ba33334d989a2d18b69011105237"
