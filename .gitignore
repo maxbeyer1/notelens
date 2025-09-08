@@ -390,8 +390,6 @@ debug/
 .history
 .ionide
 
-CLAUDE.md
-
 # End of https://www.toptal.com/developers/gitignore/api/python,node,rust,react,macos,visualstudiocode
 
 # PROJECT SPECIFIC
@@ -399,6 +397,9 @@ CLAUDE.md
 # Ignore the .python-version file if working with others
 # as it contains a specially built python version for sqlite extensions
 # .python-version
+
+CLAUDE.md
+.claude
 
 **/repomix-output.*
 

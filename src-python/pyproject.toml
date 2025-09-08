@@ -6,7 +6,7 @@ authors = ["Max Beyer <max.beyer09@gmail.com>"]
 readme = "README.md"
 
 [tool.poetry.dependencies]
-python = "^3.12"
+python = ">=3.12,<3.15"
 pydantic = "^2.10.4"
 tqdm = "^4.67.1"
 numpy = "^2.2.1"
@@ -15,6 +15,9 @@ websockets = "^14.1"
 chromadb = "^1.0.20"
 apple-notes-parser = "^0.2.0"
 
+
+[tool.poetry.group.dev.dependencies]
+pyinstaller = "^6.15.0"
 
 [build-system]
 requires = ["poetry-core"]
