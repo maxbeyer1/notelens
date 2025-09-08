@@ -402,13 +402,6 @@ CLAUDE.md
 
 **/repomix-output.*
 
-# Ignore vendor build environment but keep the directory
-vendor/*
-!vendor/.gitkeep
-
-# Don't ignore the compiled extension
-!src-python/notelens/lib/rembed0.dylib
-
 # Test data
 src-python/notelens/all_notes_1.json
 src-python/notelens/test_data.json
