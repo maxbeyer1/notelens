@@ -94,14 +94,14 @@ class ParserAdapter:
             
             # Map apple-notes-parser Note to NoteLens Note format
             note_dict = {
-                # Required fields for NoteLens Note model
-                'account_key': account_data.get('id', 0),
-                'account': account_data.get('name', 'Unknown'),
-                'folder_key': folder_data.get('id', 0),
-                'folder': folder_data.get('name', 'Unknown'),
-                'note_id': note.note_id,
-                'uuid': note.uuid,
-                'primary_key': note.id,  # Use apple-notes-parser's id as primary key
+                # Required fields for NoteLens Note model - ensure proper types
+                'account_key': int(account_data.get('id', 0) or 0),
+                'account': str(account_data.get('name', 'Unknown') or 'Unknown'),
+                'folder_key': int(folder_data.get('id', 0) or 0),
+                'folder': str(folder_data.get('name', 'Unknown') or 'Unknown'),
+                'note_id': int(note.note_id or 0),
+                'uuid': str(note.uuid or ''),
+                'primary_key': int(note.id or 0),  # Use apple-notes-parser's id as primary key
                 'creation_time': note.creation_date,
                 'modify_time': note.modification_date,
                 
@@ -194,21 +194,21 @@ class ParserAdapter:
         
         for attachment in attachments:
             embedded_obj = {
-                'id': attachment.id,
-                'filename': attachment.filename,
-                'file_size': attachment.file_size,
-                'type_uti': attachment.type_uti,
-                'creation_date': attachment.creation_date.isoformat() if attachment.creation_date else None,
-                'modification_date': attachment.modification_date.isoformat() if attachment.modification_date else None,
-                'uuid': attachment.uuid,
-                'is_remote': attachment.is_remote,
-                'remote_url': attachment.remote_url,
-                'mime_type': attachment.mime_type,
-                'file_extension': attachment.file_extension,
-                'is_image': attachment.is_image,
-                'is_video': attachment.is_video,
-                'is_audio': attachment.is_audio,
-                'is_document': attachment.is_document
+                'id': attachment.id or 0,
+                'filename': attachment.filename or '',
+                'file_size': attachment.file_size or 0,
+                'type_uti': attachment.type_uti or '',
+                'creation_date': attachment.creation_date.isoformat() if attachment.creation_date else '',
+                'modification_date': attachment.modification_date.isoformat() if attachment.modification_date else '',
+                'uuid': attachment.uuid or '',
+                'is_remote': bool(attachment.is_remote),
+                'remote_url': attachment.remote_url or '',
+                'mime_type': attachment.mime_type or '',
+                'file_extension': attachment.file_extension or '',
+                'is_image': bool(attachment.is_image),
+                'is_video': bool(attachment.is_video),
+                'is_audio': bool(attachment.is_audio),
+                'is_document': bool(attachment.is_document)
             }
             embedded_objects.append(embedded_obj)
             

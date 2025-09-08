@@ -3,6 +3,7 @@ Service layer for managing notes and vector search operations.
 """
 from typing import List, Optional, Dict
 import logging
+import json
 
 from chromadb.errors import DuplicateIDError
 
@@ -56,23 +57,23 @@ class NoteService:
         # Use plaintext as document content
         doc_content = note.plaintext
         
-        # Convert all other fields to metadata
+        # Convert all other fields to metadata - ensure no None values for ChromaDB
         metadata = {
             "account_key": note.account_key,
-            "account": note.account,
+            "account": note.account or "",
             "folder_key": note.folder_key,
-            "folder": note.folder,
+            "folder": note.folder or "",
             "note_id": note.note_id,
             "primary_key": note.primary_key,
-            "creation_time": note.creation_time.isoformat(),
-            "modify_time": note.modify_time.isoformat(),
-            "cloudkit_creator_id": note.cloudkit_creator_id,
-            "cloudkit_modifier_id": note.cloudkit_modifier_id,
-            "cloudkit_last_modified_device": note.cloudkit_last_modified_device,
-            "is_pinned": note.is_pinned,
-            "is_password_protected": note.is_password_protected,
-            "title": note.title,
-            "html": note.html,
+            "creation_time": note.creation_time.isoformat() if note.creation_time else "",
+            "modify_time": note.modify_time.isoformat() if note.modify_time else "",
+            "cloudkit_creator_id": note.cloudkit_creator_id or "",
+            "cloudkit_modifier_id": note.cloudkit_modifier_id or "",
+            "cloudkit_last_modified_device": note.cloudkit_last_modified_device or "",
+            "is_pinned": bool(note.is_pinned),
+            "is_password_protected": bool(note.is_password_protected),
+            "title": note.title or "",
+            "html": note.html or "",
             # Serialize complex fields as JSON strings for metadata
             "embedded_objects": str(note.embedded_objects) if note.embedded_objects else "[]",
             "hashtags": ",".join(note.hashtags) if note.hashtags else "",
@@ -113,7 +114,7 @@ class NoteService:
             "title": metadata.get("title", ""),
             "html": metadata.get("html", ""),
             # Parse complex fields from metadata
-            "embedded_objects": eval(metadata.get("embedded_objects", "[]")),
+            "embedded_objects": json.loads(metadata.get("embedded_objects", "[]")) if metadata.get("embedded_objects") != "[]" else [],
             "hashtags": [tag.strip() for tag in metadata.get("hashtags", "").split(",") if tag.strip()],
             "mentions": [mention.strip() for mention in metadata.get("mentions", "").split(",") if mention.strip()],
         }
