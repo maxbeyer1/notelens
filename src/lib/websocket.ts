@@ -48,15 +48,21 @@ export class WebSocketClient {
     this.store.setState({ isConnecting: true });
 
     try {
+      console.log("Attempting to connect to WebSocket:", url);
       this.ws = await WebSocket.connect(url);
+      console.log("WebSocket connection established, setting up listener...");
 
       // Set up message handler
       this.ws.addListener((msg) => {
+        console.log("Raw WebSocket message received:", msg);
+
         if (msg.type === "Text") {
           const parsedMsg = JSON.parse(msg.data) as WebSocketMessage;
           this.handleMessage(parsedMsg);
         }
       });
+
+      console.log("WebSocket connected to", url, "with listener attached");
 
       this.store.setState({
         isConnected: true,
@@ -119,6 +125,8 @@ export class WebSocketClient {
       timestamp: Date.now(),
     };
 
+    console.log("Sending WebSocket message:", message);
+
     if (!this.ws || !this.store.getState().isConnected) {
       // Queue message if not connected
       this.store.setState((state) => ({
@@ -129,6 +137,7 @@ export class WebSocketClient {
 
     try {
       await this.ws.send(JSON.stringify(message));
+      console.log("WebSocket message sent:", message);
       return message.requestId;
     } catch (error) {
       this.store.setState({ lastError: error as Error });

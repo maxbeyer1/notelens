@@ -8,7 +8,7 @@
     "store:default",
     "websocket:default",
     {
-      "identifier": "shell:allow-execute",
+      "identifier": "shell:allow-spawn",
       "allow": [
         {
           "name": "binaries/notelens-backend",
