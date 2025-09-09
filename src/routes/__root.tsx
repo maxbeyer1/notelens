@@ -8,9 +8,12 @@ export const Route = createRootRoute({
   component: () => {
     useEffect(() => {
       // Start the backend when the app loads
-      // backendService.startBackend().catch(error => {
-      //   console.error('Failed to start backend during app initialization:', error);
-      // });
+      backendService.startBackend().catch((error) => {
+        console.error(
+          "Failed to start backend during app initialization:",
+          error
+        );
+      });
     }, []);
 
     return (
