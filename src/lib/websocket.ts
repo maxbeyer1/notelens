@@ -26,7 +26,7 @@ export class WebSocketClient {
   private messageHandlers: Map<string, Set<(payload: any) => void>> = new Map();
 
   // Zustand store for managing WebSocket state
-  public store = create<WebSocketState>()((set) => ({
+  public store = create<WebSocketState>()(() => ({
     isConnected: false,
     isConnecting: false,
     messageQueue: [],

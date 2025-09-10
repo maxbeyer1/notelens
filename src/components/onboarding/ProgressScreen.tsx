@@ -1,11 +1,10 @@
-import React, { useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 
 import type {
   Stage,
   EmbeddingProgress,
   SetupProgressPayload,
-  SetupCompletePayload,
 } from "@/types/onboarding";
 import StageItem from "@/components/onboarding/StageItem";
 import ProgressBar from "@/components/ui/ProgressBar";
@@ -93,7 +92,7 @@ const ProgressScreen = () => {
         return;
       }
 
-      const { stage, status_type, processing, stats } = payload;
+      const { stage, status_type, processing } = payload;
 
       // Map backend stage to frontend stage index
       let stageIndex = 0;
@@ -126,13 +125,13 @@ const ProgressScreen = () => {
           }
         } else {
           newStages[stageIndex].status = "in-progress";
-          
+
           // If we have a more detailed status message, update the description
           if (stage === "parsing") {
             // Check for either status (what we're adding) or status from processing.current_note
-            const statusMessage = payload.status || 
-                                 payload.processing?.current_note || 
-                                 "Reading your notes database...";
+            const statusMessage =
+              payload.processing?.current_note ||
+              "Reading your notes database...";
             console.log("Setting parsing description to:", statusMessage);
             newStages[stageIndex].description = statusMessage;
           }

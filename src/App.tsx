@@ -1,11 +1,10 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import { AnimatePresence } from "framer-motion";
 
-import Welcome from "@/components/onboarding/Welcome";
 import ProgressScreen from "@/components/onboarding/ProgressScreen";
 
 const App = () => {
-  const [step, setStep] = useState("welcome");
+  const [step] = useState("welcome");
 
   return (
     <AnimatePresence mode="wait">

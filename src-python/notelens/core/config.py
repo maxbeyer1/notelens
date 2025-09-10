@@ -28,8 +28,6 @@ class EmbeddingConfig:
     fake_embedding_delay: float = 0.01  # Delay in seconds for fake embeddings
 
 
-
-
 @dataclass
 class AppleNotesConfig:
     """Configuration for Apple Notes database"""
